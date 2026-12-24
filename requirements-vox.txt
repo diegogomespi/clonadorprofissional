@@ -1,0 +1,3 @@
+# Instalado com --no-deps: as dependencias declaradas (datasets<4, funasr...) sao
+# so de treino e rebaixariam pacotes do Colab.
+voxcpm==2.0.3

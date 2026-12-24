@@ -1,0 +1,12 @@
+omnivoice==0.2.1
+transformers>=5.3
+gradio>=6.11,<7
+pydub
+soundfile
+requests
+gdown
+num2words
+einops
+inflect
+regex
+wetext
