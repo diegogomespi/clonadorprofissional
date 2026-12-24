@@ -9,6 +9,8 @@ import traceback
 import IPython.display as display
 from IPython.display import clear_output
 
+import nuvem
+
 
 INSTALL_STEPS = [
     ("Preparando ambiente", 5),
@@ -95,7 +97,7 @@ def render_loading(stage, detail="", progress=0, error=None):
   <div style='position:absolute; inset:auto -60px -80px auto; width:220px; height:220px; background:rgba(99,102,241,0.08); filter:blur(42px); border-radius:50%;'></div>
   <div style='position:relative; display:flex; align-items:center; justify-content:center; gap:12px; margin-bottom: 8px;'>
     <div style='width:18px; height:18px; border-radius:50%; background:{color}; box-shadow:0 0 20px {color};'></div>
-    <h2 style='color: white; margin: 0; font-size: 2.1em; font-weight: 700; letter-spacing:-0.02em;'>Clonador VS Pro</h2>
+    <h2 style='color: white; margin: 0; font-size: 2.1em; font-weight: 700; letter-spacing:-0.02em;'>Clonador Profissional</h2>
   </div>
   <p style='color: #b9a3dd; margin: 0 0 18px 0; font-size: 15px;'>By Diego Gomes</p>
   <div style='position:relative; background:#130d1f; border:1px solid #2b1d47; border-radius:999px; overflow:hidden; height:18px; margin: 0 auto 18px auto; max-width: 700px; box-shadow: inset 0 1px 4px rgba(0,0,0,0.35);'>
@@ -156,16 +158,12 @@ def run_command(command, stage, detail, progress, workdir=None):
     update_loading(stage, detail, progress)
 
 
-def install_requirements(project_dir, atualizar, usar_vox):
-    pip = [sys.executable, "-m", "pip", "install"]
+def install_requirements(project_dir):
+    pip = [sys.executable, "-m", "pip", "install", "-q"]
     run_command(pip + ["-r", "requirements.txt"], "Instalando dependencias",
-                "Instalando OmniVoice e interface...", 30, workdir=project_dir)
-    if usar_vox:
-        run_command(pip + ["--no-deps", "-r", "requirements-vox.txt"], "Instalando dependencias",
-                    "Instalando VoxCPM2...", 40, workdir=project_dir)
-    if atualizar:
-        run_command(pip + ["--upgrade", "--no-deps", "omnivoice"] + (["voxcpm"] if usar_vox else []),
-                    "Instalando dependencias", "Buscando a versao mais nova dos motores...", 45)
+                "Instalando os motores (os modelos ja estao baixando junto)...", 30, workdir=project_dir)
+    run_command(pip + ["--no-deps", "-r", "requirements-vox.txt"], "Instalando dependencias",
+                "Instalando VoxCPM2...", 45, workdir=project_dir)
 
 
 def _download_drive_file(file_id, output_path, stage_name):
@@ -214,12 +212,11 @@ def _validate_download_group(base_dir, required_files):
     return True
 
 
-def baixar_huggingface(repo_id, progress):
-    """Baixa a versao publicada hoje pelo autor do modelo."""
-    destino = "/content/models/" + repo_id.replace("/", "--")
-    codigo = "import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], local_dir=sys.argv[2])"
-    run_command([sys.executable, "-c", codigo, repo_id, destino], "Baixando modelo", f"Baixando {repo_id}...", progress)
-    return destino
+MODELOS = {
+    "VOX_LOCAL_PATH": ("openbmb/VoxCPM2", None),
+    "OMNI_LOCAL_PATH": ("k2-fsa/OmniVoice", "OmniVoice"),
+    "ASR_LOCAL_PATH": ("openai/whisper-large-v3-turbo", "ASR Whisper Large V3 Turbo"),
+}
 
 
 def baixar_reserva_drive(nome):
@@ -233,39 +230,37 @@ def baixar_reserva_drive(nome):
     return grupo["base_dir"]
 
 
-def baixar_modelos(usar_vox):
-    pastas = {"VOX_LOCAL_PATH": ""}
-    for variavel, repo_id, reserva, progresso in (
-        ("OMNI_LOCAL_PATH", "k2-fsa/OmniVoice", "OmniVoice", 55),
-        ("ASR_LOCAL_PATH", "openai/whisper-large-v3-turbo", "ASR Whisper Large V3 Turbo", 65),
-    ):
-        try:
-            pastas[variavel] = baixar_huggingface(repo_id, progresso)
-        except Exception as exc:
-            append_log(f"Hugging Face falhou para {repo_id}: {exc}")
+def _esperar(processos):
+    while any(p.poll() is None for p in processos):
+        update_loading("Baixando modelo", f"{nuvem.tamanho(nuvem.LOCAL) / 1e9:.1f} GB prontos...", 65)
+        time.sleep(2)
+
+
+def concluir_downloads(processos):
+    _esperar(processos.values())
+    pastas = {}
+    for variavel, processo in processos.items():
+        repo_id, reserva = MODELOS[variavel]
+        if processo.returncode != 0:
+            append_log(f"Tentando de novo pela pagina oficial: {repo_id}")
+            processo = nuvem.iniciar_download(repo_id, usar_drive=False)
+            _esperar([processo])
+        if processo.returncode == 0:
+            pastas[variavel] = nuvem.pasta_local(repo_id)
+        elif reserva:
             pastas[variavel] = baixar_reserva_drive(reserva)
-    if usar_vox:
-        try:
-            pastas["VOX_LOCAL_PATH"] = baixar_huggingface("openbmb/VoxCPM2", 78)
-        except Exception as exc:
-            append_log(f"VoxCPM2 nao baixou ({exc}). Seguindo so com o OmniVoice.")
-            usar_vox = False
-    return pastas, usar_vox
+        else:
+            append_log(f"{repo_id} nao baixou agora; o sistema tenta mais uma vez ao carregar.")
+            pastas[variavel] = ""
+    return pastas
 
 
-def show_success(share_url):
+def mostrar_cabecalho(faltam):
     clear_output(wait=True)
-    html_btn = f"""
-    <div style='background: #0a0812; padding: 40px; border-radius: 12px; text-align: center; font-family: Inter, sans-serif; max-width: 650px; margin: 0 auto; border: 1px solid #1e1533;'>
-      <h2 style='color: white; margin: 0 0 10px 0; font-size: 1.8em; font-weight: 500;'>Sistema Online!</h2>
-      <p style='color: #b9a3dd; font-size: 15px; margin: 0 0 20px 0;'>Clonador VS Pro - By Diego Gomes</p>
-      <a href='{share_url}' target='_blank' style='background: #7b6196; color: #ffffff; padding: 15px 35px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 16px; display: inline-block; margin-top: 15px; transition: opacity 0.2s;'>
-        ABRIR GERADOR (NOVA ABA)
-      </a>
-      <p style='color: #444; font-size: 0.8em; margin: 25px 0 0 0;'>Celula em execucao. Nao feche ou pause o Colab.</p>
-    </div>
-    """
-    display.display(display.HTML(html_btn))
+    extra = "Guardando os modelos no seu Drive em segundo plano. Deixe o Colab aberto alguns minutos." if faltam else "Modelos carregados do seu Drive."
+    display.display(display.HTML(
+        f"<p style='font-family:sans-serif;color:#8b5cf6;margin:8px 0'>Sistema no ar, privado na sua conta. {extra}</p>"
+    ))
 
 
 def conferir_gpu():
@@ -273,35 +268,19 @@ def conferir_gpu():
         raise RuntimeError("Sem GPU. Va em Ambiente de execucao > Alterar tipo > T4 GPU e rode de novo.")
 
 
-def run_from_colab(
-    project_dir,
-    usar_vox=True,
-    atualizar_motores=False,
-    hf_token="",
-    telegram_bot_token="",
-    telegram_chat_id="",
-    telegram_send_audio=True,
-    telegram_silent=False,
-    telegram_proxy_url="",
-    telegram_proxy_secret="",
-):
+def run_from_colab(project_dir, hf_token=""):
     try:
         update_loading("Preparando ambiente", "Conferindo a GPU...", 5)
         conferir_gpu()
         if hf_token.strip():
             os.environ["HF_TOKEN"] = hf_token.strip()
-        install_requirements(project_dir, atualizar_motores, usar_vox)
-        pastas, usar_vox = baixar_modelos(usar_vox)
+        update_loading("Preparando ambiente", "Conectando ao seu Google Drive (autorize na janela que abrir)...", 8)
+        drive_ok = nuvem.conectar_drive(append_log)
+        processos = {variavel: nuvem.iniciar_download(repo_id) for variavel, (repo_id, _) in MODELOS.items()}
+        install_requirements(project_dir)
+        os.environ.update(concluir_downloads(processos))
 
         update_loading("Carregando aplicacao", "Importando arquivos do projeto...", 82)
-        os.environ.update(pastas)
-        os.environ["USAR_VOX"] = "true" if usar_vox else "false"
-        os.environ["TELEGRAM_BOT_TOKEN"] = telegram_bot_token.strip()
-        os.environ["TELEGRAM_CHAT_ID"] = telegram_chat_id.strip()
-        os.environ["TELEGRAM_SEND_AUDIO"] = "true" if telegram_send_audio else "false"
-        os.environ["TELEGRAM_SILENT"] = "true" if telegram_silent else "false"
-        os.environ["TELEGRAM_PROXY_URL"] = telegram_proxy_url.strip()
-        os.environ["TELEGRAM_PROXY_SECRET"] = telegram_proxy_secret.strip()
         if project_dir not in sys.path:
             sys.path.insert(0, project_dir)
 
@@ -313,13 +292,10 @@ def run_from_colab(
             update_loading("Carregando aplicacao", detalhe, progresso)
 
         motores.carregar(status)
-        update_loading("Publicando interface", "Subindo interface Gradio...", 97)
-        _, _, share_url = app.launch_app()
-        if not share_url:
-            raise RuntimeError("O Gradio nao devolveu o link publico. Rode a celula de novo.")
-        show_success(share_url)
-        while True:
-            time.sleep(1)
+        update_loading("Publicando interface", "Abrindo a tela privada...", 97)
+        faltam = nuvem.guardar_no_drive([r for r, _ in MODELOS.values()]) if drive_ok else []
+        mostrar_cabecalho(faltam)
+        app.launch_app()
     except Exception as exc:
         append_log(traceback.format_exc())
         update_loading("Erro ao carregar", "Revise o log abaixo.", 100, error=str(exc))

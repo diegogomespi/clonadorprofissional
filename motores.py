@@ -1,6 +1,7 @@
-"""Motores de voz: OmniVoice e VoxCPM2, mais a medicao de semelhanca com a referencia."""
+"""Motores de voz: OmniVoice e VoxCPM2."""
 import gc
 import os
+import random
 import tempfile
 import traceback
 from dataclasses import dataclass
@@ -17,7 +18,7 @@ VOX = "VoxCPM2"
 
 _omni = None
 _vox = None
-_sim = None
+_refs = {}
 AVISOS = []
 
 
@@ -32,15 +33,7 @@ class Resultado:
     motor: str
     onda: np.ndarray
     taxa: int
-    semelhanca: float | None
-    erro: float | None
-    tentativa: int
-    total: int
-
-    @property
-    def nota(self):
-        # A semelhanca manda; so desconta quando o audio troca ou engole palavras.
-        return (self.semelhanca or 0.0) - 0.5 * max(0.0, (self.erro or 0.0) - 0.05)
+    erro: float
 
 
 def disponiveis():
@@ -92,17 +85,10 @@ def _carregar_omni():
     )
 
 
-def _carregar_sim():
-    from transformers import AutoFeatureExtractor, WavLMForXVector
-
-    extrator = AutoFeatureExtractor.from_pretrained(config.SIM_MODEL)
-    return extrator, WavLMForXVector.from_pretrained(config.SIM_MODEL).eval().to("cuda")
-
-
 def carregar(status=lambda *_: None):
     """O VoxCPM2 vem primeiro: o pico de memoria dele acontece com a GPU vazia."""
-    global _omni, _vox, _sim
-    if config.USAR_VOX and _vox is None:
+    global _omni, _vox
+    if _vox is None:
         status("Carregando VoxCPM2 na GPU...", 86)
         try:
             _vox = _carregar_vox()
@@ -114,12 +100,6 @@ def carregar(status=lambda *_: None):
         status("Carregando OmniVoice e Whisper na GPU...", 91)
         _omni = _carregar_omni()
         _limpar_gpu()
-    if _sim is None:
-        status("Carregando medidor de semelhanca...", 95)
-        try:
-            _sim = _carregar_sim()
-        except Exception as exc:
-            AVISOS.append(f"Medidor de semelhanca indisponivel ({exc}). Escolha pelo ouvido.")
     for aviso in AVISOS:
         status(aviso, 96)
 
@@ -141,6 +121,15 @@ def _transcrever(onda, taxa):
 
 
 def preparar_referencia(caminho, texto=None):
+    """Guarda a referencia pronta: gerar de novo com o mesmo audio nao repete a transcricao."""
+    chave = (caminho, os.path.getmtime(caminho), (texto or "").strip())
+    if chave not in _refs or not os.path.exists(_refs[chave].caminho):
+        _refs.clear()
+        _refs[chave] = _preparar_referencia(caminho, texto)
+    return _refs[chave]
+
+
+def _preparar_referencia(caminho, texto):
     import librosa
 
     # librosa abre WAV/MP3/OGG e, via ffmpeg, M4A do celular.
@@ -163,24 +152,13 @@ def preparar_referencia(caminho, texto=None):
     return Referencia(destino, texto)
 
 
-def _vetor(onda, taxa):
-    import torchaudio
-
-    extrator, modelo = _sim
-    t = torch.from_numpy(np.asarray(onda, dtype=np.float32))
-    t = torchaudio.functional.resample(t, taxa, 16000)[: 16000 * 30]
-    entrada = extrator(t.numpy(), sampling_rate=16000, return_tensors="pt").to(modelo.device)
-    with torch.inference_mode():
-        return torch.nn.functional.normalize(modelo(**entrada).embeddings, dim=-1)[0]
-
-
 def _omni_gerar(texto, ref, idioma, op):
     from omnivoice import OmniVoiceGenerationConfig
 
     kw = dict(
         text=texto,
         language=idioma,
-        generation_config=OmniVoiceGenerationConfig(num_step=int(op["omni_passos"]), guidance_scale=float(op["omni_guia"])),
+        generation_config=OmniVoiceGenerationConfig(num_step=config.OMNI_PASSOS, guidance_scale=config.OMNI_GUIA),
     )
     if op["velocidade"] != 1.0:
         kw["speed"] = float(op["velocidade"])
@@ -193,7 +171,7 @@ def _omni_gerar(texto, ref, idioma, op):
 
 def _vox_gerar(texto, ref, op):
     estilo = op.get("estilo") or ("" if ref else op.get("descricao", ""))
-    kw = dict(cfg_value=float(op["vox_guia"]), inference_timesteps=int(op["vox_passos"]))
+    kw = dict(cfg_value=config.VOX_GUIA, inference_timesteps=config.VOX_PASSOS)
     if ref:
         kw["reference_wav_path"] = ref.caminho
         if not estilo:
@@ -210,26 +188,21 @@ def _vox_gerar(texto, ref, op):
     return np.concatenate(ondas), taxa
 
 
-def gerar(motor, texto, ref, idioma, tentativas, semente, op, progresso=lambda *_: None):
-    """Gera varias tentativas e devolve a de maior nota."""
+def gerar(motor, texto, ref, idioma, op):
+    """Gera uma vez; so repete se o motor trocou ou engoliu palavras."""
     if idioma in (None, "pt"):
         texto = numeros_por_extenso(texto)
-    vetor_ref = None
-    if ref and _sim:
-        onda_ref, taxa_ref = sf.read(ref.caminho, dtype="float32")
-        vetor_ref = _vetor(onda_ref, taxa_ref)
     melhor = None
-    for i in range(int(tentativas)):
-        progresso(motor, i + 1)
-        torch.manual_seed(int(semente) + i)
+    for _ in range(config.TENTATIVAS):
+        torch.manual_seed(random.randrange(2**31))
         if motor == VOX:
             onda, taxa = _vox_gerar(texto, ref, op)
         else:
             onda, taxa = _omni_gerar(texto, ref, idioma, op)
         onda = np.asarray(onda, dtype=np.float32)
-        sim = float(torch.dot(vetor_ref, _vetor(onda, taxa))) if vetor_ref is not None else None
-        erro = erro_de_palavras(texto, numeros_por_extenso(_transcrever(onda, taxa)))
-        r = Resultado(motor, onda, taxa, sim, erro, i + 1, int(tentativas))
-        if melhor is None or r.nota > melhor.nota:
+        r = Resultado(motor, onda, taxa, erro_de_palavras(texto, numeros_por_extenso(_transcrever(onda, taxa))))
+        if melhor is None or r.erro < melhor.erro:
             melhor = r
+        if melhor.erro <= config.ERRO_ACEITO:
+            break
     return melhor

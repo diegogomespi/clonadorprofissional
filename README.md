@@ -1,18 +1,16 @@
-# Clonador VS Pro
+# Clonador Profissional
 
-[Abrir no Google Colab](https://colab.research.google.com/github/diegogomespi/clonadorprofissional/blob/main/clonador_vs_pro_colab.ipynb)
+Uso privado: abra `CLONADORES_PRIVADOS/Clonador Profissional.ipynb` no Colab (Arquivo > Fazer upload de notebook). Gerado por `gerar_clonadores_privados.py`.
 
 1. Selecione `T4 GPU` e rode a célula.
-2. Suba de 5 a 12 segundos de fala limpa, escreva o texto e clique em **GERAR ÁUDIO**.
-3. Ouça os dois motores e fique com o melhor. Em cada um já vem a tentativa mais parecida com a referência.
+2. Suba a referência com fala limpa logo no começo (só os primeiros 15 segundos são enviados), escreva o texto e clique em **GERAR ÁUDIO**.
+3. Ouça os dois motores e fique com o melhor.
 
 | Motor | Ponto forte | Licença |
 |---|---|---|
-| OmniVoice 0.2.1 | mais parecido em português | **CC-BY-NC: modelo só para uso não comercial** |
-| VoxCPM2 2.0.3 | som de 48 kHz e menos erro de palavra | Apache 2.0, pode usar em trabalho comercial |
+| OmniVoice 0.2.1 | melhor qualidade de som | **CC-BY-NC: modelo só para uso não comercial** |
+| VoxCPM2 2.0.3 | melhor dicção em português | Apache 2.0, pode usar em trabalho comercial |
 
-Os modelos vêm da página oficial. Se ela falhar, o OmniVoice e o Whisper vêm da cópia no Google Drive.
-
-**Telegram:** no Colab, abra Secrets (ícone da chave) e crie `TELEGRAM_PROXY_SECRET`. Sem ele, só o envio ao Telegram fica desligado.
+Na primeira vez os modelos vêm da página oficial e ficam guardados em `MyDrive/CLONADOR_MODELOS`; depois vêm do Drive.
 
 Use apenas vozes com autorização do dono.

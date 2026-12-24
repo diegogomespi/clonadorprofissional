@@ -102,44 +102,55 @@ body, .gradio-container {
     padding: 5px 10px !important;
 }
 .caixa-resultado * { color: white !important; }
-.gatilho-telegram {
-    display: none !important;
-}
 """
 
+# Envio leve: o motor so usa o comeco da
+# referencia, entao o navegador manda 15 s em mono 24 kHz (~0,7 MB) em vez do arquivo todo.
 HEAD = """
 <script>
 (() => {
-  function bindDownloadLink(containerId, triggerId) {
-    const container = document.getElementById(containerId);
-    const triggerRoot = document.getElementById(triggerId);
-    if (!container || !triggerRoot) return;
-    const link = container.querySelector("a.download-link");
-    if (!link || link.dataset.telegramBound === "1") return;
+  const SEGUNDOS = 15, TAXA = 24000;
 
-    link.dataset.telegramBound = "1";
-    link.addEventListener("click", () => {
-      const triggerButton = triggerRoot.tagName === "BUTTON" ? triggerRoot : triggerRoot.querySelector("button");
-      if (triggerButton) {
-        triggerButton.click();
-      }
-    }, true);
+  function paraWav(amostras) {
+    const v = new DataView(new ArrayBuffer(44 + amostras.length * 2));
+    const texto = (p, t) => [...t].forEach((c, i) => v.setUint8(p + i, c.charCodeAt(0)));
+    texto(0, "RIFF"); v.setUint32(4, 36 + amostras.length * 2, true); texto(8, "WAVEfmt ");
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, TAXA, true); v.setUint32(28, TAXA * 2, true);
+    v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    texto(36, "data"); v.setUint32(40, amostras.length * 2, true);
+    amostras.forEach((a, i) => v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, a)) * 32767, true));
+    return new Blob([v], { type: "audio/wav" });
   }
 
-  function attachWhenReady() {
-    for (const id of ["clone-omnivoice", "clone-voxcpm2", "criar-omnivoice", "criar-voxcpm2"]) {
-      bindDownloadLink("resultado-" + id, "gatilho-" + id);
+  async function reduzir(arquivo) {
+    try {
+      const ctx = new OfflineAudioContext(1, 1, TAXA);
+      const audio = await ctx.decodeAudioData(await arquivo.arrayBuffer());
+      const n = Math.ceil(Math.min(audio.duration, SEGUNDOS) * TAXA);
+      const saida = new OfflineAudioContext(1, n, TAXA);
+      const fonte = saida.createBufferSource();
+      fonte.buffer = audio; fonte.connect(saida.destination); fonte.start();
+      const wav = paraWav((await saida.startRendering()).getChannelData(0));
+      if (wav.size >= arquivo.size) return arquivo;
+      return new File([wav], (arquivo.name || "referencia").replace(/\\.[^.]*$/, "") + ".wav", { type: "audio/wav" });
+    } catch (e) {
+      return arquivo;  // formato que o navegador nao abre: manda o original
     }
   }
 
-  const observer = new MutationObserver(() => attachWhenReady());
-  observer.observe(document.documentElement, { childList: true, subtree: true });
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", attachWhenReady);
-  } else {
-    attachWhenReady();
-  }
+  const original = window.fetch;
+  window.fetch = async function (alvo, opcoes) {
+    const url = String(alvo && alvo.url ? alvo.url : alvo);
+    if (/\\/upload(\\?|$)/.test(url) && opcoes && opcoes.body instanceof FormData) {
+      const novo = new FormData();
+      for (const [nome, valor] of opcoes.body.entries()) {
+        novo.append(nome, valor instanceof Blob ? await reduzir(valor) : valor);
+      }
+      opcoes = { ...opcoes, body: novo };
+    }
+    return original.call(this, alvo, opcoes);
+  };
 })();
 </script>
 """
