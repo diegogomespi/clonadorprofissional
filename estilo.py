@@ -94,14 +94,6 @@ body, .gradio-container {
     opacity: 0.8;
 }
 
-.caixa-resultado { margin-top: 20px !important; }
-.caixa-resultado .wrap, .caixa-resultado audio {
-    background: #7b6196 !important;
-    border-radius: 40px !important;
-    border: none !important;
-    padding: 5px 10px !important;
-}
-.caixa-resultado * { color: white !important; }
 """
 
 # Envio leve: o motor so usa o comeco da

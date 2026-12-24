@@ -8,8 +8,10 @@ import numpy as np
 import soundfile as sf
 
 import config
+import janela
 import motores
 from estilo import CSS, HEAD
+from tocador import tocador
 
 IDIOMAS = [
     ("Português", "pt"), ("Detectar sozinho", ""), ("Inglês", "en"), ("Espanhol", "es"),
@@ -84,14 +86,14 @@ def executar(texto, escolha, ref_audio, ref_texto, idioma, op, clonar, progress)
     if not saida:
         raise gr.Error("Nenhum motor conseguiu gerar. " + " / ".join(linhas))
     omni, vox = saida.get(motores.OMNI), saida.get(motores.VOX)
-    return (gr.update(value=omni, visible=bool(omni)), gr.update(value=vox, visible=bool(vox)),
+    return (gr.update(value=tocador(omni, "OmniVoice (melhor som)"), visible=bool(omni)),
+            gr.update(value=tocador(vox, "VoxCPM2 (melhor português)"), visible=bool(vox)),
             "\n".join(linhas))
 
 
 def resultados():
     """Um tocador por motor."""
-    tocadores = [gr.Audio(label=motor, type="filepath", interactive=False, visible=False, elem_classes="caixa-resultado")
-                 for motor in (motores.VOX, motores.OMNI)]
+    tocadores = [gr.HTML(visible=False) for _ in (motores.VOX, motores.OMNI)]
     return tocadores[::-1] + [gr.Textbox(label="Resultado", lines=3, interactive=False)]
 
 
@@ -151,9 +153,8 @@ def create_app():
 
 
 def launch_app():
-    # share=False: no Colab a tela abre dentro do notebook, so para a conta logada.
-    return create_app().queue().launch(share=False, inline=True, height=1000, quiet=True,
-                                       theme=gr.themes.Base(), css=CSS, head=HEAD)
+    # Sem link publico: o botao abre outra aba, so para a conta logada.
+    return janela.abrir(create_app().queue(), theme=gr.themes.Base(), css=CSS, head=HEAD)
 
 
 if __name__ == "__main__":
