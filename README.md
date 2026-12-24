@@ -11,6 +11,6 @@ Uso privado: abra `CLONADORES_PRIVADOS/Clonador Profissional.ipynb` no Colab (Ar
 | OmniVoice 0.2.1 | melhor qualidade de som | **CC-BY-NC: modelo só para uso não comercial** |
 | VoxCPM2 2.0.3 | melhor dicção em português | Apache 2.0, pode usar em trabalho comercial |
 
-Na primeira vez os modelos vêm da página oficial e ficam guardados em `MyDrive/CLONADOR_MODELOS`; depois vêm do Drive.
+Na primeira vez os modelos vêm da página oficial e ficam guardados em `Clonador_Profissional/2_MODELOS`; depois vêm do Drive.
 
 Use apenas vozes com autorização do dono.

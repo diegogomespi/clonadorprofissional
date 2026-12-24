@@ -1,4 +1,5 @@
-"""Modelos guardados no Google Drive do dono, em pasta privada (MyDrive/CLONADOR_MODELOS)."""
+"""Modelos guardados no Google Drive do dono, na pasta Clonador_Profissional/2_MODELOS."""
+import glob
 import os
 import shutil
 import subprocess
@@ -7,7 +8,8 @@ import threading
 
 LOCAL = "/content/models"
 MEU_DRIVE = "/content/drive/MyDrive"
-PASTA = MEU_DRIVE + "/CLONADOR_MODELOS"
+PASTA_BASE = "Clonador_Profissional"
+PASTA = f"{MEU_DRIVE}/{PASTA_BASE}/2_MODELOS"
 PRONTO = "COPIA_COMPLETA.txt"
 
 
@@ -16,10 +18,27 @@ def conectar_drive(log):
         from google.colab import drive
 
         drive.mount("/content/drive")
-        return os.path.isdir(MEU_DRIVE)
+        return organizar_pasta(log)
     except Exception as exc:
         log(f"Google Drive nao conectado ({exc}). Baixando os modelos da pagina oficial.")
         return False
+
+
+def organizar_pasta(log):
+    """Acha a pasta do Diego (raiz ou ate 2 niveis abaixo) e prepara as subpastas."""
+    global PASTA
+    if not os.path.isdir(MEU_DRIVE):
+        return False
+    achadas = [p for nivel in ("", "*/", "*/*/") for p in sorted(glob.glob(f"{MEU_DRIVE}/{nivel}{PASTA_BASE}")) if os.path.isdir(p)]
+    base = achadas[0] if achadas else f"{MEU_DRIVE}/{PASTA_BASE}"
+    PASTA = f"{base}/2_MODELOS"
+    antiga = f"{MEU_DRIVE}/CLONADOR_MODELOS"
+    os.makedirs(f"{base}/1_NOTEBOOKS", exist_ok=True)
+    if os.path.isdir(antiga) and not os.path.exists(PASTA):
+        os.rename(antiga, PASTA)  # modelos guardados pela primeira versao
+    os.makedirs(PASTA, exist_ok=True)
+    log(f"Pasta no Drive: {base}")
+    return True
 
 
 def nome(repo_id):
