@@ -1,44 +1,17 @@
-"""Modelos guardados no Google Drive do dono, na pasta Clonador_Profissional/2_MODELOS."""
-import glob
+"""Traz os modelos da pasta 2_MODELOS do Drive do Diego, pelo link e sem login.
+
+Funciona em qualquer computador e conta. Se a pasta falhar, vem da pagina oficial.
+Quem enche a pasta e o notebook "Guardar modelos no Drive".
+"""
+import json
 import os
-import shutil
 import subprocess
 import sys
-import threading
+from concurrent.futures import ThreadPoolExecutor
 
 LOCAL = "/content/models"
-MEU_DRIVE = "/content/drive/MyDrive"
-PASTA_BASE = "Clonador_Profissional"
-PASTA = f"{MEU_DRIVE}/{PASTA_BASE}/2_MODELOS"
-PRONTO = "COPIA_COMPLETA.txt"
-
-
-def conectar_drive(log):
-    try:
-        from google.colab import drive
-
-        drive.mount("/content/drive")
-        return organizar_pasta(log)
-    except Exception as exc:
-        log(f"Google Drive nao conectado ({exc}). Baixando os modelos da pagina oficial.")
-        return False
-
-
-def organizar_pasta(log):
-    """Acha a pasta do Diego (raiz ou ate 2 niveis abaixo) e prepara as subpastas."""
-    global PASTA
-    if not os.path.isdir(MEU_DRIVE):
-        return False
-    achadas = [p for nivel in ("", "*/", "*/*/") for p in sorted(glob.glob(f"{MEU_DRIVE}/{nivel}{PASTA_BASE}")) if os.path.isdir(p)]
-    base = achadas[0] if achadas else f"{MEU_DRIVE}/{PASTA_BASE}"
-    PASTA = f"{base}/2_MODELOS"
-    antiga = f"{MEU_DRIVE}/CLONADOR_MODELOS"
-    os.makedirs(f"{base}/1_NOTEBOOKS", exist_ok=True)
-    if os.path.isdir(antiga) and not os.path.exists(PASTA):
-        os.rename(antiga, PASTA)  # modelos guardados pela primeira versao
-    os.makedirs(PASTA, exist_ok=True)
-    log(f"Pasta no Drive: {base}")
-    return True
+PASTA_DRIVE = "1YFrLdefj6ytf8YOP5kW1TEd5dukdIPiO"
+PRONTO = "COPIA_COMPLETA.json"  # nome e tamanho de cada arquivo
 
 
 def nome(repo_id):
@@ -49,22 +22,20 @@ def pasta_local(repo_id):
     return f"{LOCAL}/{nome(repo_id)}"
 
 
-def no_drive(repo_id):
-    return os.path.isfile(f"{PASTA}/{nome(repo_id)}/{PRONTO}")
-
-
 def iniciar_download(repo_id, usar_drive=True):
-    """Traz o modelo em segundo plano: do Drive se ja estiver la, senao da Hugging Face."""
+    """Baixa em segundo plano; o processo termina com 0 quando o modelo esta inteiro."""
     os.makedirs(LOCAL, exist_ok=True)
-    destino = pasta_local(repo_id)
-    if usar_drive and no_drive(repo_id):
-        os.makedirs(destino, exist_ok=True)
-        comando = ["cp", "-r", f"{PASTA}/{nome(repo_id)}/.", destino]
-    else:
-        codigo = "import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], local_dir=sys.argv[2])"
-        comando = [sys.executable, "-c", codigo, repo_id, destino]
-    with open(destino + ".log", "w") as registro:
+    comando = [sys.executable, os.path.abspath(__file__), "drive" if usar_drive else "oficial", repo_id, pasta_local(repo_id)]
+    with open(pasta_local(repo_id) + ".log", "w") as registro:
         return subprocess.Popen(comando, stdout=registro, stderr=subprocess.STDOUT)
+
+
+def origem(repo_id):
+    try:
+        with open(pasta_local(repo_id) + ".origem") as f:
+            return f.read()
+    except OSError:
+        return ""
 
 
 def tamanho(pasta):
@@ -79,32 +50,49 @@ def tamanho(pasta):
     return total
 
 
-def _guardar(repo_id, log):
-    origem, destino = pasta_local(repo_id), f"{PASTA}/{nome(repo_id)}"
-    precisa = tamanho(origem)
-    if shutil.disk_usage(MEU_DRIVE).free < precisa + 500_000_000:
-        log(f"Sem espaco no Drive para guardar {repo_id} ({precisa / 1e9:.1f} GB). Ele continua vindo da internet.")
-        return
-    shutil.copytree(origem, destino, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".cache"))
-    if tamanho(destino) != precisa:
-        log(f"Copia de {repo_id} no Drive ficou incompleta; refaz na proxima vez.")
-        return
-    with open(f"{destino}/{PRONTO}", "w") as f:
-        f.write("Copia conferida. Apague esta pasta para baixar de novo a versao oficial.\n")
-    log(f"{repo_id} guardado no Drive.")
+def do_drive(repo_id, destino):
+    import gdown
+
+    itens = gdown.download_folder(id=PASTA_DRIVE, output=LOCAL + "/lista/", skip_download=True, quiet=True) or []
+    prefixo = nome(repo_id) + "/"
+    ids = {i.path.replace("\\", "/")[len(prefixo):]: i.id for i in itens if i.path.replace("\\", "/").startswith(prefixo)}
+    if PRONTO not in ids:
+        raise RuntimeError("modelo ainda nao esta completo na pasta do Drive")
+
+    def baixar(arquivo):
+        caminho = os.path.join(destino, arquivo)
+        os.makedirs(os.path.dirname(caminho), exist_ok=True)
+        if not gdown.download(id=ids[arquivo], output=caminho, quiet=True):
+            raise RuntimeError(f"o Drive nao entregou {arquivo}")
+        return caminho
+
+    with open(baixar(PRONTO)) as f:
+        esperado = json.load(f)
+    with ThreadPoolExecutor(4) as grupo:
+        for arquivo, caminho in zip(esperado, grupo.map(baixar, esperado)):
+            if os.path.getsize(caminho) != esperado[arquivo]:
+                raise RuntimeError(f"{arquivo} veio incompleto do Drive")
 
 
-def guardar_no_drive(repos, log=print):
-    """Copia para o Drive depois que a tela abriu, sem fazer ninguem esperar."""
-    faltam = [r for r in repos if os.path.isfile(f"{pasta_local(r)}/config.json") and not no_drive(r)]
+def oficial(repo_id, destino):
+    from huggingface_hub import snapshot_download
 
-    def tudo():
-        for repo_id in faltam:
-            try:
-                _guardar(repo_id, log)
-            except Exception as exc:
-                log(f"Nao guardei {repo_id} no Drive: {exc}")
+    snapshot_download(repo_id, local_dir=destino)
 
-    if faltam:
-        threading.Thread(target=tudo, daemon=True).start()
-    return faltam
+
+def principal(modo, repo_id, destino):
+    veio = "Drive"
+    try:
+        if modo != "drive":
+            raise RuntimeError("pagina oficial pedida")
+        do_drive(repo_id, destino)
+    except Exception as exc:
+        print(f"Drive: {exc}. Usando a pagina oficial.", flush=True)
+        oficial(repo_id, destino)
+        veio = "pagina oficial"
+    with open(destino + ".origem", "w") as f:
+        f.write(veio)
+
+
+if __name__ == "__main__":
+    principal(*sys.argv[1:4])

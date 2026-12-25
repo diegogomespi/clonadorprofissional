@@ -255,9 +255,10 @@ def concluir_downloads(processos):
     return pastas
 
 
-def mostrar_cabecalho(faltam):
+def mostrar_cabecalho():
     clear_output(wait=True)
-    extra = "Guardando os modelos no seu Drive em segundo plano. Deixe o Colab aberto alguns minutos." if faltam else "Modelos carregados do seu Drive."
+    origens = sorted({nuvem.origem(r) for r, _ in MODELOS.values()} - {""})
+    extra = f"Modelos: {' e '.join(origens)}." if origens else ""
     display.display(display.HTML(
         f"<p style='font-family:sans-serif;color:#8b5cf6;margin:8px 0'>Sistema no ar, privado na sua conta. {extra}</p>"
     ))
@@ -274,8 +275,7 @@ def run_from_colab(project_dir, hf_token=""):
         conferir_gpu()
         if hf_token.strip():
             os.environ["HF_TOKEN"] = hf_token.strip()
-        update_loading("Preparando ambiente", "Conectando ao seu Google Drive (autorize na janela que abrir)...", 8)
-        drive_ok = nuvem.conectar_drive(append_log)
+        update_loading("Preparando ambiente", "Trazendo os modelos do Drive...", 8)
         processos = {variavel: nuvem.iniciar_download(repo_id) for variavel, (repo_id, _) in MODELOS.items()}
         install_requirements(project_dir)
         os.environ.update(concluir_downloads(processos))
@@ -293,8 +293,7 @@ def run_from_colab(project_dir, hf_token=""):
 
         motores.carregar(status)
         update_loading("Publicando interface", "Abrindo a tela privada...", 97)
-        faltam = nuvem.guardar_no_drive([r for r, _ in MODELOS.values()]) if drive_ok else []
-        mostrar_cabecalho(faltam)
+        mostrar_cabecalho()
         app.launch_app()
     except Exception as exc:
         append_log(traceback.format_exc())
