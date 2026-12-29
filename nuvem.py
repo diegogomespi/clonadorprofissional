@@ -38,10 +38,12 @@ def origem(repo_id):
         return ""
 
 
-def tamanho(pasta):
+def tamanho(pasta, tudo=False):
+    """tudo=True conta tambem a .cache, onde a pagina oficial guarda o que ainda esta chegando."""
     total = 0
     for raiz, pastas, nomes in os.walk(pasta):
-        pastas[:] = [p for p in pastas if p != ".cache"]
+        if not tudo:
+            pastas[:] = [p for p in pastas if p != ".cache"]
         for n in nomes:
             try:
                 total += os.path.getsize(os.path.join(raiz, n))
@@ -81,6 +83,8 @@ def oficial(repo_id, destino):
 
 
 def principal(modo, repo_id, destino):
+    if os.path.isfile(destino + ".origem"):
+        return  # ja baixou inteiro nesta maquina: rodar a celula de novo nao baixa outra vez
     veio = "Drive"
     try:
         if modo != "drive":

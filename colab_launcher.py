@@ -230,10 +230,34 @@ def baixar_reserva_drive(nome):
     return grupo["base_dir"]
 
 
+SEM_ANDAR = 120  # segundos sem chegar nada = download travado
+
+
+def _parar(processos):
+    for p in processos:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+
+
 def _esperar(processos):
-    while any(p.poll() is None for p in processos):
-        update_loading("Baixando modelo", f"{nuvem.tamanho(nuvem.LOCAL) / 1e9:.1f} GB prontos...", 65)
-        time.sleep(2)
+    """Mostra o andamento. Download travado e encerrado, e quem chamou tenta a outra fonte."""
+    processos = list(processos)
+    ultimo, mudou = -1, time.time()
+    try:
+        while any(p.poll() is None for p in processos):
+            agora = nuvem.tamanho(nuvem.LOCAL, tudo=True)
+            if agora != ultimo:
+                ultimo, mudou = agora, time.time()
+            elif time.time() - mudou > SEM_ANDAR:
+                append_log("Download parado; trocando de fonte.")
+                _parar(processos)
+                break
+            update_loading("Baixando modelo", f"{nuvem.tamanho(nuvem.LOCAL) / 1e9:.1f} GB prontos...", 65)
+            time.sleep(2)
+    except KeyboardInterrupt:
+        _parar(processos)  # sem isto, o download antigo continua e briga com o proximo
+        raise
 
 
 def concluir_downloads(processos):
